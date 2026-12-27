@@ -52,7 +52,7 @@ extern "C" {
 #endif
 
 #ifdef __STDC_VERSION__
-#if __STDC_VERSION__ >= 201112L
+#if __STDC_VERSION__ >= 201112L && !defined(_MSC_VER) /* PITPUT: Visual C++ has no _Atomic here */
 #define WASM_RT_C11_AVAILABLE
 #endif
 #endif
@@ -79,8 +79,8 @@ extern "C" {
 #define WASM_RT_THREAD_LOCAL _Thread_local
 #elif defined(_MSC_VER)
 #define WASM_RT_THREAD_LOCAL __declspec(thread)
-#elif (defined(__GNUC__) || defined(__clang__)) && !defined(__APPLE__)
-// Disabled on Apple systems due to sporadic test failures.
+#elif defined(__GNUC__) || defined(__clang__)
+/* PITPUT: also on Apple, so C and C++ files agree that this is per thread */
 #define WASM_RT_THREAD_LOCAL __thread
 #else
 #define WASM_RT_THREAD_LOCAL
