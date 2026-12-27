@@ -1,0 +1,21 @@
+PITPUT - text to speech in Hebrew and English
+
+WINDOWS
+1. Copy PITPUT.vst3 to  C:\Program Files\Common Files\VST3
+2. In Ableton: Options > Preferences > Plug-Ins, switch on "Use VST3 Plug-In System Folders", then Rescan.
+
+MAC
+1. Copy PITPUT.vst3 to  /Library/Audio/Plug-Ins/VST3
+   (optional) copy PITPUT.component to  /Library/Audio/Plug-Ins/Components
+2. The plugin isn't signed with a paid Apple account, so macOS blocks it at first. Open Terminal and run:
+   sudo xattr -dr com.apple.quarantine /Library/Audio/Plug-Ins/VST3/PITPUT.vst3
+   (and the same with /Library/Audio/Plug-Ins/Components/PITPUT.component if you copied it)
+3. In Ableton: Settings > Plug-Ins, switch on "Use VST3 Plug-In System Folders", then Rescan.
+
+PLAYING
+- Put it on a MIDI track, type Hebrew or English on the Text tab, then press Speak or play a note.
+- "Sounds like" shows how each word will be read. Fix a wrong word there: CAPITALS are stressed. Auto goes back to the plugin's own reading.
+- A note can say all the text, the next word or the next syllable. Turn on "In tune with notes" (Voice tab) to sing.
+- Spin the CD to scratch the words forward and backward.
+- Ctrl-click (Windows) or Cmd-click (Mac) a control to lock it. Patches and Reset leave locked controls alone.
+- Scroll over a knob, a button row or the filter graph to change it. Shift + scroll on the graph is resonance.

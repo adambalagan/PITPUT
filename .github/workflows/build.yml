@@ -1,0 +1,39 @@
+name: Build PITPUT
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15-intel, name: Mac }   # builds for Apple Silicon and Intel; the Apple Silicon machines are often full
+          - { os: windows-latest, name: Windows }
+    runs-on: ${{ matrix.os }}
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v6
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DPIT_TESTS=ON
+      - name: Build
+        run: cmake --build build --config Release --parallel 4
+      - name: Test the sound, the window and the finished plugin
+        run: |
+          PLUG="$(pwd)/$(find build/PITPUT_artefacts -name PITPUT.vst3 | head -1)"
+          TEST="$(find build/pittest_artefacts -type f \( -name pittest -o -name pittest.exe \) | head -1)"
+          if [ "$RUNNER_OS" = Windows ]; then PLUG="$(cygpath -w "$PLUG")"; fi
+          "$TEST" "$PLUG"
+      - name: Package
+        run: |
+          mkdir -p pack/PITPUT && cp INSTALL.txt LICENSES.txt pack/PITPUT/
+          cp -R "$(find build/PITPUT_artefacts -name PITPUT.vst3 | head -1)" pack/PITPUT/
+          if [ "$RUNNER_OS" = macOS ]; then
+            cp -R "$(find build/PITPUT_artefacts -name PITPUT.component | head -1)" pack/PITPUT/
+            lipo -archs pack/PITPUT/PITPUT.vst3/Contents/MacOS/PITPUT
+            lipo -archs pack/PITPUT/PITPUT.component/Contents/MacOS/PITPUT
+            codesign --force --deep -s - pack/PITPUT/PITPUT.vst3 pack/PITPUT/PITPUT.component
+            ditto -c -k --keepParent pack/PITPUT PITPUT-Mac.zip
+          else
+            7z a PITPUT-Windows.zip ./pack/PITPUT
+          fi
+      - uses: actions/upload-artifact@v6
+        with: { name: "PITPUT-${{ matrix.name }}", path: "PITPUT-*.zip", if-no-files-found: error }
