@@ -1,3 +1,4 @@
+#define NOMINMAX
 #include "Voice.h"
 #include "voice/config.h"
 #include <cstring>
