@@ -1,12 +1,16 @@
 name: Build PITPUT
-on: [push, workflow_dispatch]
+on:
+  push:
+  workflow_dispatch:
+    inputs:
+      mac: { description: "Mac machine to build on, if the usual one is busy", default: macos-15 }
 jobs:
   build:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-15, name: Mac }   # builds for Apple Silicon and Intel
+          - { os: "${{ inputs.mac || 'macos-15' }}", name: Mac }   # builds for Apple Silicon and Intel
           - { os: windows-latest, name: Windows }
     runs-on: ${{ matrix.os }}
     defaults: { run: { shell: bash } }
