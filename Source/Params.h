@@ -48,11 +48,12 @@ inline APVTS::ParameterLayout createLayout()
     num ("glide", "Glide", 0, 600, 30, false, msText);
     num ("velo", "Velocity", 0, 100, 60, false, pcText);
     pick ("mode", "What each note says", { "All text", "Next word", "Next syllable" }, 0);
+    flag ("restart", "Restart text", false);
     pick ("fit", "Fit to", { "Off", "1/2 bar", "1 bar", "2 bars", "4 bars" }, 0);
     flag ("whisper", "Whisper", false);
     flag ("tune", "In tune", false);
     flag ("hold", "Hold vowels", false);
-    flag ("gate", "Cut on release", false);
+    flag ("gate", "Cut on release", true);
     flag ("loop", "Loop", false);
     pick ("echoSync", "Echo timing", { "Free", "Sync" }, 0);
     num ("time", "Echo time (free)", 30, 1500, 375, true, msText);
@@ -73,7 +74,7 @@ inline APVTS::ParameterLayout createLayout()
 // A patch never touches these: how you play it, and the levels you set for your mix.
 inline bool keptByPatches (const juce::String& id)
 {
-    static const juce::StringArray kept { "play", "crank", "mode", "fit", "hold", "gate", "loop", "tune", "vol", "mix", "velo" };
+    static const juce::StringArray kept { "play", "crank", "restart", "mode", "fit", "hold", "gate", "loop", "tune", "vol", "mix", "velo" };
     return kept.contains (id);
 }
 

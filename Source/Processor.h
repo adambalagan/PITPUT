@@ -41,6 +41,7 @@ public:
     void autoSpelling() { setText (text); }
     void speak();                                           // waits for the reader if it is still busy
     juce::String text, spelling; bool ownSpelling = false, reading = false;
+    std::vector<int> wordCounts;                            // spelled words for each typed word ("42" is two), empty when it is one each
     int spellingCount = 0;                                  // goes up whenever the spelling changes
 
     float value (const char* id) const { return apvts.getRawParameterValue (id)->load(); }
@@ -58,11 +59,12 @@ private:
     void saveExtras();
     void useSpelling (const juce::String&);
     // One reader for every copy of the plugin: the vowel model is big and only needed while typing
-    struct Reader { Reader(); juce::String read (const juce::String&); juce::CriticalSection lock; Voice voice; juce::ThreadPool pool { 1 }; };
+    struct Reader { Reader(); juce::String read (const juce::String&); std::vector<int> count (const juce::String& text, const juce::String& spelling); juce::CriticalSection lock; Voice voice; juce::ThreadPool pool { 1 }; };
     juce::SharedResourcePointer<Reader> reader;
     int job = 0; bool speakAfter = false;
     Voice voice;
-    juce::SpinLock phraseLock; std::string phrase; std::atomic<bool> phraseNew { true };
+    juce::SpinLock phraseLock; std::string phrase; std::atomic<bool> phraseNew { true }; std::atomic<int> restarts { 0 }; int restartsSeen = 0; bool fromTheTop = false;
+    void startOver();
     std::array<bool, 128> held {};
     juce::AudioBuffer<float> mono;
     std::set<juce::String> locks;

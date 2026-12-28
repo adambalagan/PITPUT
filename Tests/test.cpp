@@ -45,8 +45,18 @@ int main (int argc, char** argv)
         r.p.speak(); r.run (0.3); const bool was = r.p.syllable >= 0; r.p.speak(); r.run (0.1); std::cout << "      second press while talking leaves syllable " << r.p.syllable << std::endl; check (was, "Speak works again"); }
     {   Rig r; auto* q = r.p.apvts.getParameter ("play"); q->setValueNotifyingHost (1); auto a = r.run (0.3); q->setValueNotifyingHost (0); check (peak (a) > .05f, "Speak can be automated"); }
     {   double s[3]; for (int m = 0; m < 3; ++m) { Rig r; r.p.setSpelling ("yaldA olAm"); r.set ("mode", (float) m); r.run (0.1, { { 0.0, on (60, 100) } }); s[m] = length (r) + .1; } check (s[0] > s[1] && s[1] > s[2] && s[2] > 0, "all text " + String (s[0], 2) + " s, one word " + String (s[1], 2) + " s, one syllable " + String (s[2], 2) + " s"); }
-    {   Rig r; r.set ("mode", 1); std::set<int> seen; for (int i = 0; i < 4; ++i) { r.run (0.1, { { 0.0, on (60, 100) }, { 0.05, off (60) } }); seen.insert (r.p.syllable); length (r); } check (seen.size() == 4, "each note moves to the next word"); }
-    {   Rig r; r.set ("gate", 1); r.run (0.3, { { 0.0, on (60, 100) } }); r.run (0.1, { { 0.0, off (60) } }); check (r.p.syllable < 0, "Cut on release stops the voice"); }
+    {   Rig r; r.set ("gate", 0); r.set ("mode", 1); std::set<int> seen; for (int i = 0; i < 4; ++i) { r.run (0.1, { { 0.0, on (60, 100) }, { 0.05, off (60) } }); seen.insert (r.p.syllable); length (r); } check (seen.size() == 4, "each note moves to the next word"); }
+    for (int mode = 1; mode < 3; ++mode)
+    {
+        Rig r; r.set ("mode", (float) mode); r.p.setSpelling ("shalOm olAm yaldA tovA"); std::vector<int> seen;
+        auto hit = [&] { r.run (0.04, { { 0.0, on (60, 100) } }); seen.push_back (r.p.syllable); r.run (0.05, { { 0.0, off (60) } }); };
+        hit(); hit(); hit(); r.set ("restart", 1); hit(); hit(); r.set ("restart", 0); hit();      // left on, it restarts only once
+        r.run (0.04, { { 0.0, on (60, 100) } }); const int before = r.p.syllable; r.set ("restart", 1); r.run (0.01); const bool goesOn = r.p.syllable == before && before > 0; r.run (0.05, { { 0.0, off (60) } }); hit();
+        const auto want = mode == 1 ? std::vector<int> { 0, 2, 4, 0, 2, 4, 0 } : std::vector<int> { 0, 1, 2, 0, 1, 2, 0 };
+        String got; for (int s : seen) got << s << " "; check (seen == want && goesOn, String (mode == 1 ? "word" : "syllable") + " mode, Restart goes back to the first one without cutting the sound: " + got);
+    }
+    {   float e[2]; for (int k = 0; k < 2; ++k) { Rig r; r.set ("mode", 1); r.set ("mix", 100); r.set ("fb", 90); r.set ("time", 100); r.run (0.4, { { 0.0, on (60, 120) }, { 0.3, off (60) } }); r.set ("restart", (float) k); r.run (0.002, { { 0.0, on (60, 1) } }); float s = 0; for (int i = 0; i < 2048; ++i) s += std::abs (r.p.wet[(size_t) ((r.p.scopePos - 1 - i) & 4095)]); e[k] = s; } check (e[0] > 1 && std::abs (e[1] / e[0] - 1) < .1f, "Restart leaves the echo ringing, " + String (e[1] / e[0], 2)); }
+    {   Rig r; check (r.get ("gate") > .5f, "Cut on release is on by default"); r.run (0.3, { { 0.0, on (60, 100) } }); r.run (0.1, { { 0.0, off (60) } }); check (r.p.syllable < 0, "Cut on release stops the voice"); }
     {   Rig r; r.set ("mode", 2); r.set ("hold", 1); r.run (3, { { 0.0, on (60, 100) } }); const bool a = r.p.syllable >= 0; r.run (0.1, { { 0.0, off (60) } }); check (a && length (r) < 1, "Hold vowels sings until the note ends"); }
     {   Rig r; r.head.b = 120; r.set ("fit", 3); r.run (0.1, { { 0.0, on (60, 100) } }); const double s = length (r) + .1; check (std::abs (s - 4) < .2, "Fit to 2 bars at 120 BPM takes " + String (s, 2) + " s"); }
     {   Rig r; r.set ("loop", 1); r.run (7, { { 0.0, on (60, 100) } }); const bool a = r.p.syllable >= 0; r.run (0.1, { { 0.0, off (60) } }); const double s = length (r, 9); check (a && s < 5, "Loop repeats while held and ends " + String (s, 2) + " s after release"); }
@@ -78,6 +88,19 @@ int main (int argc, char** argv)
     // window
     {
         auto wait = [] (int ms) { MessageManager::getInstance()->runDispatchLoopUntil (ms); };
+        {   // highlight
+            Rig r; r.p.colour = 0; r.p.setText (hello + " 42 " + hello + " world", true); PitEditor e (r.p); e.setSize (600, 676); wait (100); std::cout << "      " << r.p.spelling << std::endl;
+            Field *text = nullptr, *says = nullptr; for (auto* pg : e.main.getChildren()) for (auto* k : pg->getChildren()) if (auto* f = dynamic_cast<Field*> (k)) (text == nullptr ? text : says) = f;
+            for (int mode = 0; mode < 3; ++mode)
+            {
+                r.p.colour = mode == 2 ? 3 : 0; e.main.setColour (r.p.colour); r.set ("mode", (float) mode); r.set ("restart", 1); r.set ("restart", 0); String s; int last = -2;
+                for (int i = 0; i < 150; ++i) { MidiBuffer none; r.run (0.03, i % 5 == 0 && (mode > 0 || i == 0) ? std::vector<std::pair<double, MidiMessage>> { { 0.0, on (60, 100) } } : std::vector<std::pair<double, MidiMessage>> {}); wait (20);
+                    if (r.p.syllable != last) { last = r.p.syllable; if (last >= 0) s << text->getText().substring (text->marked.getStart(), text->marked.getEnd()) << "=" << says->getText().substring (says->marked.getStart(), says->marked.getEnd()) << " "; if (last == (mode == 1 ? 4 : 3)) shot (e, dir.getChildFile ("mark" + String (mode) + ".png")); } if (mode > 0 && i > 45) break; }
+                std::cout << "      mode " << mode << ": " << s << std::endl;
+                check (s.contains (hello + (mode == 2 ? "=sha " : "=shalOm ")) && s.contains ("42=") && s.contains ("world=wUrrld"), "highlight follows in mode " + String (mode));
+                r.run (0.1, { { 0.0, off (60) } }); r.run (3); wait (60); check (text->marked.isEmpty() && says->marked.isEmpty(), "highlight goes away in silence");
+            }
+        }
         Rig r; r.p.colour = 0; r.p.loadPatch (13); r.run (1.2, { { 0.0, on (60, 100) } });
         for (int c = 0; c < 5; ++c) { r.p.colour = c % 4; PitEditor e (r.p); e.setSize (600, 676); e.main.showTab (c); wait (150);
             if (c == 3) { r.p.setLocked ("cut", true); r.p.setLocked ("slope", true); r.p.setLocked ("drive", true); }
@@ -94,6 +117,8 @@ int main (int argc, char** argv)
             says->setText ("shAlom", true); wait (600); check (r.p.spelling == "shAlom" && r.p.ownSpelling && r.p.text == hello, "typing in Sounds like changes the spelling only");
             r.run (0.02); r.p.setText (hello + " " + hello); r.p.speak(); for (int i = 0; i < 100 && r.p.reading; ++i) wait (20); auto a = r.run (0.4); check (peak (a) > .05f, "Speak pressed while still reading speaks when ready");
         }
+        {   auto* b = e.main.getComponentAt (Point<int> (490, 620)); auto* tr = dynamic_cast<Trigger*> (b); check (tr != nullptr, "Restart button is there");
+            if (tr) { MouseEvent ev (Desktop::getInstance().getMainMouseSource(), { 10, 10 }, ModifierKeys (ModifierKeys::leftButtonModifier), 1, 0, 0, 0, 0, b, b, Time(), { 10, 10 }, Time(), 1, false); b->mouseDown (ev); const bool d = r.get ("restart") > .5f; b->mouseUp (ev); check (d && r.get ("restart") < .5f, "Restart is on while pressed"); } }
         // a real Ctrl-click on the Mouth knob
         e.main.showTab (1); auto* k = e.main.getComponentAt (Point<int> (65, 430)); auto* c = dynamic_cast<Control*> (k);
         auto click = [&] (int mods) { MouseEvent ev (Desktop::getInstance().getMainMouseSource(), { 40, 30 }, ModifierKeys (mods), 1, 0, 0, 0, 0, k, k, Time(), { 40, 30 }, Time(), 1, false); k->mouseDown (ev); k->mouseUp (ev); };

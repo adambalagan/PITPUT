@@ -1,4 +1,5 @@
 #include "Editor.h"
+#include <numeric>
 using namespace juce;
 
 #define C(x) Colour (0xff000000u | x)
@@ -246,6 +247,24 @@ void Field::align()
     for (auto p = getText().getCharPointer(); ! p.isEmpty(); ++p) { if (*p >= 0x590 && *p < 0x700) { rtl = true; break; } if (CharacterFunctions::isLetter (*p)) break; }
     setJustification (rtl ? Justification::topRight : Justification::topLeft);
 }
+void Field::paint (Graphics& g)
+{
+    TextEditor::paint (g); if (marked.isEmpty()) return;
+    const auto& t = m.t(); g.saveState(); g.reduceClipRegion (getLocalBounds().reduced (3));
+    g.setColour (t.fd.getBrightness() < 0.5f ? t.onBg : t.ec);      // behind the letters, which are drawn afterwards
+    for (auto& r : getTextBounds (marked)) g.fillRect (r.expanded (1, 0));
+    g.restoreState();
+}
+void Field::mark (Range<int> r)
+{
+    if (r == marked) return;
+    marked = r; repaint(); if (r.isEmpty() || hasKeyboardFocus (true)) return;
+    if (auto* v = dynamic_cast<Viewport*> (getChildComponent (0)))      // keep it in view in long texts
+    {
+        const auto b = getTextBounds (r).getBounds(); const int over = b.getY() < 3 ? b.getY() - 5 : b.getBottom() > getHeight() - 3 ? b.getBottom() - getHeight() + 5 : 0;
+        if (over != 0) v->setViewPosition (v->getViewPositionX(), jmax (0, v->getViewPositionY() + over));
+    }
+}
 void Field::paintOverChildren (Graphics& g) { bevel (g, getLocalBounds(), m.t(), true); }
 
 // ------------------------------------------------------------------ screens
@@ -360,6 +379,7 @@ Main::Main (PitProcessor& pr) : p (pr)
     add<Seg> (s, { 14, 172, 312, 44 }, "mode", StringArray { "All text", "Next word", "Next syllable" }, std::vector<int> { 92, 88, 104 });
     add<Toggle> (s, { 330, 176, 100, 36 }, "hold", "Hold vowels"); add<Toggle> (s, { 436, 176, 122, 36 }, "gate", "Cut on release");
     add<Seg> (s, { 64, 216, 320, 44 }, "fit", StringArray { "Off", String::fromUTF8 ("\xc2\xbd bar"), "1 bar", "2 bars", "4 bars" }, std::vector<int> { 46, 58, 58, 60, 60 });
+    add<Trigger> (s, { 436, 220, 122, 36 }, "restart", "Restart text");
 
     auto& v = *pages[1]; int x = 10;
     for (auto [id, name] : { std::pair<const char*, const char*> { "mouth", "Mouth" }, { "throat", "Throat" }, { "melody", "Melody" }, { "bits", "Bits" }, { "rate", "Sample rate" } }) { add<Knob> (v, { x, 12, 84, 104 }, id, name); x += 116; }
@@ -483,20 +503,59 @@ void Main::refresh()
     lastStatus = status();
     repaint();
 }
+// The voice names its syllables in order. Spelling can hold signs it skips, so letters are matched one by one.
+void Main::mapSyllables()
+{
+    sylAt.clear(); const auto s = p.spelling.toLowerCase(); int at = 0;
+    for (int i = 0; i < 2000; ++i)
+    {
+        const auto syl = String::fromUTF8 (view.syllable (i).c_str()).toLowerCase(); if (syl.isEmpty()) break;
+        int from = -1, k = at;
+        for (int c = 0; c < syl.length() && k >= 0; ++c) { k = s.indexOfChar (k, syl[c]); if (k >= 0) { if (from < 0) from = k; ++k; } }
+        if (k < 0) { sylAt.push_back ({}); continue; }
+        sylAt.push_back ({ from, k }); at = k;
+    }
+}
+static std::vector<Range<int>> wordRanges (const String& s)
+{
+    std::vector<Range<int>> w; int from = -1, i = 0;
+    for (auto c = s.getCharPointer(); ; ++c, ++i)
+    {
+        const bool gap = c.isEmpty() || c.isWhitespace();
+        if (! gap && from < 0) from = i;
+        if (gap && from >= 0) { w.push_back ({ from, i }); from = -1; }
+        if (c.isEmpty()) return w;
+    }
+}
+void Main::follow (int syl)
+{
+    Range<int> spelled, typed;
+    if (syl >= 0 && syl < (int) sylAt.size() && ! sylAt[(size_t) syl].isEmpty() && textAt == 0 && saysAt == 0)
+    {
+        spelled = sylAt[(size_t) syl]; const auto words = wordRanges (p.spelling), source = wordRanges (p.text);
+        int n = 0; while (n < (int) words.size() && words[(size_t) n].getEnd() <= spelled.getStart()) ++n;
+        // one typed word can be several spoken ones, like a number
+        if (p.wordCounts.empty()) { if (words.size() == source.size()) typed = source[(size_t) n]; }
+        else if (p.wordCounts.size() == source.size() && std::accumulate (p.wordCounts.begin(), p.wordCounts.end(), 0) == (int) words.size())
+            for (int i = 0, sum = 0; i < (int) source.size(); ++i) if ((sum += p.wordCounts[(size_t) i]) > n) { typed = source[(size_t) i]; break; }
+        if (p.value ("mode") < 1.5f && n < (int) words.size()) spelled = words[(size_t) n];
+    }
+    says->mark (spelled); text->mark (typed);
+}
 void Main::readTyped()
 {
     if (textAt > 0) { textAt = 0; p.setText (text->getText()); }
-    if (saysAt > 0) { saysAt = 0; p.setSpelling (says->getText()); seenSpelling = p.spellingCount; view.say (p.spelling.toStdString()); }
+    if (saysAt > 0) { saysAt = 0; p.setSpelling (says->getText()); seenSpelling = p.spellingCount; view.say (p.spelling.toStdString()); mapSyllables(); }
 }
 void Main::timerCallback()
 {
     const double ms = Time::getMillisecondCounterHiRes(), now = ms / 1000, dt = jlimit (0.004, 0.1, now - lastTime); lastTime = now;
     const double sr = p.getSampleRate() > 0 ? p.getSampleRate() : 44100;
-    if (sr != viewRate) { viewRate = sr; view.start (sr); view.say (p.spelling.toStdString()); }
+    if (sr != viewRate) { viewRate = sr; view.start (sr); view.say (p.spelling.toStdString()); mapSyllables(); }
     if ((textAt > 0 && ms > textAt) || (saysAt > 0 && ms > saysAt)) { readTyped(); refresh(); }
     if (seenSpelling != p.spellingCount)          // the reader finished, or a project was opened
     {
-        seenSpelling = p.spellingCount; view.say (p.spelling.toStdString());
+        seenSpelling = p.spellingCount; view.say (p.spelling.toStdString()); mapSyllables();
         if (saysAt == 0) says->put (p.spelling);
         if (textAt == 0) text->put (p.text);
         refresh();
@@ -504,6 +563,7 @@ void Main::timerCallback()
     disc->advance (dt, p.place); scopeV->repaint();
     if (tab == 3) pages[3]->getChildComponent (0)->repaint();
     const int syl = p.syllable; if (syl != lastSylNo) { lastSylNo = syl; lastSyl = syl < 0 ? String() : String::fromUTF8 (view.syllable (syl).c_str()); }
+    follow (syl);
     if (const auto s = status(); s != lastStatus) { lastStatus = s; repaint (398, 649, 197, 23); }
     if (const bool on = syl >= 0; on != play->lit) { play->lit = on; play->repaint(); }
     if (++ticks % 12 == 0 && (p.patchEdited() != edited || (p.value ("echoSync") > 0.5f) == freeOnly[0]->isVisible())) refresh();

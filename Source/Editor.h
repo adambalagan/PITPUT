@@ -81,6 +81,17 @@ private:
     juce::String label;
 };
 
+// Down while the mouse is down, so a click or an automated "on" does the same thing
+class Trigger : public Toggle
+{
+public:
+    using Toggle::Toggle;
+    void press (const juce::MouseEvent&) override { down = true; att.beginGesture(); att.setValueAsPartOfGesture (1); }
+    void mouseUp (const juce::MouseEvent&) override { if (down) { down = false; att.setValueAsPartOfGesture (0); att.endGesture(); } }
+private:
+    bool down = false;
+};
+
 class Push : public juce::Component
 {
 public:
@@ -113,7 +124,10 @@ public:
     Field (Main&, juce::String title, bool followsText);
     void colours();
     void put (const juce::String&);            // sets the text without reporting it as typing
+    void paint (juce::Graphics&) override;
     void paintOverChildren (juce::Graphics&) override;
+    void mark (juce::Range<int>);             // colors the words being said
+    juce::Range<int> marked;
 private:
     void align();
     Main& m; bool follows;
@@ -161,6 +175,9 @@ private:
     void timerCallback() override;
     void readTyped();                          // hands typed text to the plugin once you pause
     juce::String status() const;
+    void follow (int syllable);                // moves the highlight
+    void mapSyllables();                       // where each syllable sits in "Sounds like"
+    std::vector<juce::Range<int>> sylAt;
     void set (const char* id, float plain);
     struct Page : juce::Component { Page (Main& mm) : m (mm) {} void paint (juce::Graphics&) override; Main& m; std::vector<std::pair<juce::Rectangle<int>, juce::String>> labels; };
     template <class C, class... A> C* add (juce::Component& parent, juce::Rectangle<int> r, A&&... a) { auto c = std::make_unique<C> (*this, std::forward<A> (a)...); auto* raw = c.get(); raw->setBounds (r); parent.addAndMakeVisible (raw); kids.push_back (std::move (c)); return raw; }

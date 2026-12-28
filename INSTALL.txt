@@ -14,6 +14,8 @@ MAC
 
 PLAYING
 - Put it on a MIDI track, type Hebrew or English on the Text tab, then press Speak or play a note.
+- Notes stop when you let go. Switch off "Cut on release" (Text tab) to let them say everything.
+- "Restart text" sends word and syllable mode back to the first word on the next note. To automate it, turn it on where you want the restart and off again after.
 - "Sounds like" shows how each word will be read. Fix a wrong word there: CAPITALS are stressed. Auto goes back to the plugin's own reading.
 - A note can say all the text, the next word or the next syllable. Turn on "In tune with notes" (Voice tab) to sing.
 - Spin the CD to scratch the words forward and backward.

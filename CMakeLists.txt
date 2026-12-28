@@ -53,4 +53,7 @@ if(PIT_TESTS)
   target_sources(pittest PRIVATE Tests/test.cpp Source/Processor.cpp Source/Editor.cpp Source/Voice.cpp)
   target_compile_definitions(pittest PRIVATE ${DEFS} JUCE_PLUGINHOST_VST3=1 JUCE_MODAL_LOOPS_PERMITTED=1)
   target_link_libraries(pittest PRIVATE voice words juce::juce_audio_utils juce::juce_dsp juce::juce_recommended_config_flags)
+  if(MSVC)
+    target_link_options(pittest PRIVATE /STACK:16777216)   # the tests keep many plugins on the stack
+  endif()
 endif()

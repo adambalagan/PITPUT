@@ -7,18 +7,18 @@ PitProcessor::PitProcessor()
     : AudioProcessor (BusesProperties().withOutput ("Output", AudioChannelSet::stereo(), true)),
       apvts (*this, nullptr, "PITPUT", pit::createLayout())
 {
-    apvts.addParameterListener ("play", this);
+    apvts.addParameterListener ("play", this); apvts.addParameterListener ("restart", this);
     colour = savedColour();
     text = String::fromUTF8 ("\xd7\xa9\xd7\x9c\xd7\x95\xd7\x9d \xd7\xa2\xd7\x95\xd7\x9c\xd7\x9d, \xd7\x90\xd7\xa0\xd7\x99 \xd7\xa8\xd7\x95\xd7\x91\xd7\x95\xd7\x98 \xd7\xa9\xd7\x9e\xd7\x93\xd7\x91\xd7\xa8 \xd7\xa2\xd7\x91\xd7\xa8\xd7\x99\xd7\xaa");   // hello world, I am a robot that speaks Hebrew
     useSpelling ("shlOm olAm, anI rObot shemedabAr ivrIt");
 }
-PitProcessor::~PitProcessor() { apvts.removeParameterListener ("play", this); }
+PitProcessor::~PitProcessor() { apvts.removeParameterListener ("play", this); apvts.removeParameterListener ("restart", this); }
 
 bool PitProcessor::isBusesLayoutSupported (const BusesLayout& l) const
 {
     return l.getMainOutputChannelSet() == AudioChannelSet::stereo() || l.getMainOutputChannelSet() == AudioChannelSet::mono();
 }
-void PitProcessor::parameterChanged (const String&, float v) { if (v > 0.5f) ++presses; }
+void PitProcessor::parameterChanged (const String& id, float v) { if (v > 0.5f) ++(id == "restart" ? restarts : presses); }
 
 float PitProcessor::echoSeconds() const
 {
@@ -30,6 +30,13 @@ float PitProcessor::echoSeconds() const
 // ------------------------------------------------------------------ text
 PitProcessor::Reader::Reader() { voice.start (44100, BinaryData::hebrew_bin, (size_t) BinaryData::hebrew_binSize, BinaryData::english_bin, (size_t) BinaryData::english_binSize); }
 String PitProcessor::Reader::read (const String& s) { const ScopedLock sl (lock); return String::fromUTF8 (voice.read (s.toStdString()).c_str()); }
+static StringArray wordsOf (const String& s) { auto w = StringArray::fromTokens (s, " \t\r\n", ""); w.removeEmptyStrings(); return w; }
+std::vector<int> PitProcessor::Reader::count (const String& t, const String& spelled)
+{
+    const auto typed = wordsOf (t); std::vector<int> n;
+    if (typed.size() != wordsOf (spelled).size()) for (auto& w : typed) n.push_back (wordsOf (read (w)).size());
+    return n;
+}
 
 void PitProcessor::useSpelling (const String& s)
 {
@@ -41,15 +48,15 @@ void PitProcessor::setSpelling (const String& s) { ++job; reading = false; ownSp
 void PitProcessor::setText (const String& s, bool now)
 {
     text = s; ownSpelling = false; const int id = ++job;
-    if (now) { reading = false; useSpelling (reader->read (s)); return; }
+    if (now) { reading = false; const auto result = reader->read (s); wordCounts = reader->count (s, result); useSpelling (result); return; }
     reading = true;      // long texts take up to a second, so the reading happens in the background
     reader->pool.addJob ([weak = WeakReference<PitProcessor> (this), r = &reader.get(), s, id]
     {
-        const auto result = r->read (s);
-        MessageManager::callAsync ([weak, result, id]
+        const auto result = r->read (s); const auto counts = r->count (s, result);
+        MessageManager::callAsync ([weak, result, counts, id]
         {
             if (weak == nullptr || weak->job != id) return;      // closed, or typed on since
-            weak->reading = false; weak->useSpelling (result);
+            weak->reading = false; weak->wordCounts = counts; weak->useSpelling (result);
             if (std::exchange (weak->speakAfter, false)) ++weak->presses;
         });
     });
@@ -59,7 +66,14 @@ void PitProcessor::speak() { if (reading) speakAfter = true; else ++presses; }
 void PitProcessor::prepareToPlay (double sr, int block)
 {
     mono.setSize (2, jmax (block, 64));
-    voice.start (sr); phraseNew = true; held.fill (false); seen = presses;
+    voice.start (sr); phraseNew = true; held.fill (false); seen = presses; restartsSeen = restarts; fromTheTop = false;
+}
+
+// After Restart, the next note begins at the first word. Waiting for the note lets the word being said finish.
+void PitProcessor::startOver()
+{
+    if (! fromTheTop) return;
+    if (const SpinLock::ScopedTryLockType tl (phraseLock); tl.isLocked()) { voice.say (phrase); fromTheTop = false; }
 }
 
 void PitProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
@@ -72,6 +86,7 @@ void PitProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
 
     if (phraseNew)
         if (const SpinLock::ScopedTryLockType tl (phraseLock); tl.isLocked()) { voice.say (phrase); phraseNew = false; }
+    if (const int count = restarts; count != restartsSeen) { restartsSeen = count; fromTheTop = true; }
 
     Voice::Settings s;
     s.pitch = value ("pitch"); s.speed = value ("speed"); s.mouth = value ("mouth"); s.throat = value ("throat"); s.melody = value ("melody"); s.bits = value ("bits"); s.rate = value ("rate");
@@ -82,7 +97,7 @@ void PitProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
     voice.set (s);
 
     if (flush.exchange (false)) voice.stop();
-    if (const int count = presses; count != seen) { seen = count; voice.press(); }
+    if (const int count = presses; count != seen) { seen = count; startOver(); voice.press(); }
 
     if (mono.getNumSamples() < n) mono.setSize (2, n, false, false, true);
     auto* out = mono.getWritePointer (0); auto* wetOut = mono.getWritePointer (1);
@@ -92,7 +107,7 @@ void PitProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
         const auto m = meta.getMessage(); const int t = jlimit (at, n, meta.samplePosition);
         voice.run (out + at, wetOut + at, t - at); at = t;
         const auto note = (size_t) jlimit (0, 127, m.getNoteNumber());
-        if (m.isNoteOn()) { held[note] = true; voice.noteOn ((int) note, m.getVelocity()); }
+        if (m.isNoteOn()) { held[note] = true; startOver(); voice.noteOn ((int) note, m.getVelocity()); }
         else if (m.isNoteOff()) { held[note] = false; voice.noteOff ((int) note); }
         else if (m.isAllNotesOff() || m.isAllSoundOff())
         {
@@ -154,6 +169,8 @@ void PitProcessor::saveExtras()
     apvts.state.setProperty ("text", text, nullptr);
     apvts.state.setProperty ("spelling", spelling, nullptr);
     apvts.state.setProperty ("ownSpelling", ownSpelling, nullptr);
+    StringArray n; for (int c : wordCounts) n.add (String (c));
+    apvts.state.setProperty ("wordCounts", n.joinIntoString (","), nullptr);
 }
 void PitProcessor::getStateInformation (MemoryBlock& out)
 {
@@ -172,9 +189,10 @@ void PitProcessor::setStateInformation (const void* data, int size)
     for (auto& id : StringArray::fromTokens (apvts.state.getProperty ("locks").toString(), ",", "")) if (apvts.getParameter (id) != nullptr) locks.insert (id);
     ++job; reading = false; ownSpelling = apvts.state.getProperty ("ownSpelling", false);
     text = apvts.state.getProperty ("text", text).toString();
+    wordCounts.clear(); for (auto& n : StringArray::fromTokens (apvts.state.getProperty ("wordCounts").toString(), ",", "")) if (n.isNotEmpty()) wordCounts.push_back (n.getIntValue());
     useSpelling (apvts.state.getProperty ("spelling", spelling).toString());
     // a saved project must not start talking by itself
-    for (auto* id : { "play", "crank" }) apvts.getParameter (id)->setValueNotifyingHost (0);
+    for (auto* id : { "play", "crank", "restart" }) apvts.getParameter (id)->setValueNotifyingHost (0);
 }
 
 AudioProcessorEditor* PitProcessor::createEditor() { return new PitEditor (*this); }
